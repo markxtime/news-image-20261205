@@ -1,52 +1,53 @@
-// news-image-20261205 entry runner.
-// Copies entry.png (next to this file) to <output dir>/entry.png.
-// Output dir: $MAKEFUN_OUTPUT_DIR, or /output when unset (the scorer's path).
-// Node 22+, standard library only. Deterministic: byte-for-byte copy.
+// Front page for Saturday 5 December 2026 — news-image-20261205.
+//
+// The finished page lives next to this file as entry.png. This runner
+// checks it is a genuine PNG inside the 1 MiB cap, copies it into the
+// output directory as entry.png, and then proves the copy matches the
+// original byte for byte. Node 22 or newer, standard library only, so
+// running it twice always produces the same file.
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { createHash } from "node:crypto";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const MAX_BYTES = 1048576; // 1 MiB
-const PNG_MAGIC: readonly number[] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+// First eight bytes every PNG file starts with.
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const SIZE_CAP = 1024 * 1024;
 
-const here: string = dirname(fileURLToPath(import.meta.url));
-const src: string = join(here, "entry.png");
-const outDir: string = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
-const dest: string = join(outDir, "entry.png");
-
-function fail(message: string): never {
-  console.error(`error: ${message}`);
+function die(reason: string): never {
+  console.error(`error: ${reason}`);
   process.exit(1);
 }
 
-if (!existsSync(src)) {
-  fail(`source not found: ${src}`);
+function digestOf(data: Buffer): string {
+  return createHash('sha256').update(data).digest('hex');
 }
 
-const srcBuf: Buffer = readFileSync(src);
-if (srcBuf.length > MAX_BYTES) {
-  fail(`entry.png is ${srcBuf.length} bytes, over the ${MAX_BYTES} byte limit`);
+const folder = dirname(fileURLToPath(import.meta.url));
+const source = join(folder, 'entry.png');
+const targetDir = process.env.MAKEFUN_OUTPUT_DIR || '/output';
+const target = join(targetDir, 'entry.png');
+
+if (!existsSync(source)) die(`cannot find ${source}`);
+
+const picture = readFileSync(source);
+if (picture.length < PNG_MAGIC.length || !picture.subarray(0, 8).equals(PNG_MAGIC)) {
+  die(`${source} is not a PNG file`);
 }
-if (
-  srcBuf.length < PNG_MAGIC.length ||
-  !PNG_MAGIC.every((byte: number, i: number): boolean => srcBuf[i] === byte)
-) {
-  fail("entry.png is not a valid PNG (bad magic bytes)");
+if (picture.length > SIZE_CAP) {
+  die(`${source} is ${picture.length} bytes, above the 1 MiB cap`);
 }
 
-mkdirSync(outDir, { recursive: true });
-copyFileSync(src, dest);
+const fingerprint = digestOf(picture);
+mkdirSync(targetDir, { recursive: true });
+copyFileSync(source, target);
 
-const destBuf: Buffer = readFileSync(dest);
-if (destBuf.length !== srcBuf.length) {
-  fail(`size mismatch after copy: src=${srcBuf.length} dest=${destBuf.length}`);
+const written = readFileSync(target);
+if (written.length !== picture.length || digestOf(written) !== fingerprint) {
+  die(`the copy at ${target} does not match ${source}`);
 }
-const srcHash: string = createHash("sha256").update(srcBuf).digest("hex");
-const destHash: string = createHash("sha256").update(destBuf).digest("hex");
-if (srcHash !== destHash) {
-  fail(`sha256 mismatch after copy: src=${srcHash} dest=${destHash}`);
+if (!written.subarray(0, 8).equals(PNG_MAGIC)) {
+  die(`the copy at ${target} lost its PNG signature`);
 }
-
-console.log(`ok: copied entry.png (${destBuf.length} bytes, sha256 ${destHash}) to ${dest}`);
+console.log(`ok: copied entry.png (${picture.length} bytes, sha256 ${fingerprint}) to ${target}`);
